@@ -1,0 +1,10 @@
+"full.name","PA","run","algo","metric.eval","cutoff","sensitivity","specificity","calibration","validation","evaluation"
+"my.sp_PA1_RUN1_MAXNET","PA1","RUN1","MAXNET","AUCroc",484.5,75,73.429,0.83,0.805,NA
+"my.sp_PA1_RUN2_MAXNET","PA1","RUN2","MAXNET","AUCroc",571.5,83.333,94,0.939,0.742,NA
+"my.sp_PA1_RUN3_MAXNET","PA1","RUN3","MAXNET","AUCroc",463.5,75,79.143,0.834,0.713,NA
+"my.sp_PA2_RUN1_MAXNET","PA2","RUN1","MAXNET","AUCroc",385,91.667,64,0.82,0.807,NA
+"my.sp_PA2_RUN2_MAXNET","PA2","RUN2","MAXNET","AUCroc",421,75,70.571,0.815,0.723,NA
+"my.sp_PA2_RUN3_MAXNET","PA2","RUN3","MAXNET","AUCroc",481.5,83.333,85.429,0.916,0.764,NA
+"my.sp_PA3_RUN1_MAXNET","PA3","RUN1","MAXNET","AUCroc",440.5,83.333,67.714,0.816,0.839,NA
+"my.sp_PA3_RUN2_MAXNET","PA3","RUN2","MAXNET","AUCroc",425.5,83.333,70.571,0.829,0.782,NA
+"my.sp_PA3_RUN3_MAXNET","PA3","RUN3","MAXNET","AUCroc",540,83.333,81.714,0.842,0.85,NA

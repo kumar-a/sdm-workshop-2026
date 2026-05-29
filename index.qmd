@@ -1,0 +1,812 @@
+---
+title: "Species Distribution Modelling in `R`"
+author:
+  - name: Abhishek Kumar
+    url: https://akumar.netlify.app/
+    orcid: 0000-0003-2252-7623
+    # email: abhikumar.pu@gmail.com
+institute: ICAR National Bureau of Plant Genetic Resources, New Delhi
+
+bibliography: refs.bib
+
+date: today
+date-format: YYYY-MM-DD
+
+df-print: kable
+
+format: 
+  revealjs:
+    incremental: false
+    slide-number: true
+    # code-block-height: 650px
+    
+  pptx: 
+    incremental: true
+    reference-doc: template.pptx
+---
+
+```{r setup, include=FALSE}
+## set global options
+knitr::opts_chunk$set(
+  comment = "#>", echo = TRUE, eval = TRUE, 
+  message = FALSE, warning = FALSE
+)
+```
+
+
+## What Drives Species Distributions?
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+The three main factors drive species ranges:  
+
+- Migration/Dispersal
+- Abiotic/Habitat suitability
+- Biotic interactions
+
+:::
+
+::: {.column width="50%"}
+
+![](img/bam.jpg)
+
+:::
+
+::::
+
+
+## What are SDMs
+
+- SDMs are statistical or machine-learning approaches 
+- that relate species occurrence data with environmental variables 
+- to predict geographic distributions or habitat suitability
+
+## Applications
+
+- Biodiversity conservation
+- Climate change impact assessment
+- Invasive species management
+- Restoration ecology
+- Protected area planning
+- Hypothesis testing
+- Many more
+
+## Types of SDMs
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+**Correlative**  
+
+- Based on empirical statistical associations.  
+- Relates occurrence records with gridded environmental layers.  
+- Highly scalable across broad geographical landscapes. 
+
+:::
+
+::: {.column width="50%"}
+
+**Mechanistic**  
+
+- Rooted deeply in physiological mechanisms.  
+- Derived from controlled laboratory evaluations of biophysical tolerance limits.  
+- Limited by species-specific parameter availability. 
+
+:::
+
+::::
+
+## Habitat Suitability Models
+
+HSMs are subset of SDMs that use *only* environmental data with following assumptions:
+
+- Species-environment equilibrium assumption
+- Unbiased and Independent species observations
+- Availability of all important predictors for the niche
+- Predictors measured without error
+- Appropriateness of the statistical methods
+
+
+## Limitations
+
+- Does not tell you the abundance of a species in geographic space
+- Does not directly tell you where a species is
+- Limited to the spatial resolution of the predictors
+- Limited to the relevance of the predictors chosen
+- Temporally limited by the occurrence and predictor used
+
+
+## Steps in SDMs
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+1. Species occurrence data
+2. Environmental predictors
+3. Data preparation
+4. Model calibration
+5. Model evaluation
+
+:::
+
+::: {.column width="50%"}
+
+6. Spatial prediction
+7. Model ensembling
+8. Ensemble projection
+9. Change estimation
+
+:::
+
+::::
+
+## Packages
+
+```{r packages}
+## Install pacman if you don't have it
+if (!require("pacman")) install.packages("pacman")
+
+## names of required packages
+package_names <- c(
+  "base",     # base R
+  "biomod2",  # species distribution modelling
+  "sf",       # handling vector data
+  "terra",    # handling raster (and vector) data
+  "tidyverse" # data preparation and visualisation
+)
+
+## Load all packages and install if missing
+pacman::p_load(
+  package_names, character.only = TRUE
+)
+```
+
+## Package versions
+
+```{r}
+#| output-location: column
+
+## function to get package version
+PackVer <- function(x){
+  packageVersion(x) |> 
+    as.character()
+}
+
+## check and print versions
+tibble(
+  packages = package_names,
+  version = sapply(package_names, 
+                   PackVer)
+) |>
+  mutate(packages = paste0(
+    "`", packages, "`"
+  ))
+```
+
+
+## 1. Occurrence data
+
+:::: {.columns}
+
+::: {.column width="50%"}
+
+**Sources**
+
+- [GBIF](https://www.gbif.org/)
+- [iNaturalist](https://www.inaturalist.org/)
+- [BIEN](https://bien.nceas.ucsb.edu/bien/)
+- Published literature
+
+:::
+
+::: {.column width="50%"}
+
+**Issues**
+
+- Sampling bias
+- Duplicate records
+- Coordinate uncertainty
+- Taxonomic inconsistencies
+
+:::
+
+::::
+
+## 1. Occurrence data
+
+```{r spocc}
+sp_data <- read.csv("data/sp_occ.csv")
+head(sp_data, 4)
+```
+
+
+## 1. Occurrence data
+
+```{r site-map, fig.width=6, fig.height=6.5}
+#| output-location: column
+
+sikkim <- st_read(
+  "data/sikkim.gpkg", 
+  quiet = TRUE
+)
+
+occ_sf <- st_as_sf(
+  sp_data,
+  coords = c("lon", "lat"), 
+  crs = 4326
+)
+
+ggplot() +
+  geom_sf(data = sikkim) +
+  geom_sf(data = occ_sf, 
+          color = "red") +
+  theme_void()
+
+```
+
+:::{.notes}
+Before building any model, we should look at our data spatially. We read the spatial boundary file for Sikkim using sf, convert our flat coordinate dataframe into an active spatial object by defining the longitude, latitude and a Coordinate Reference System. This ensures none of our field points accidentally fall outside our target study landscape boundary. Using ggplot and geom_sf, we can visually inspect the exact geographic configuration of our red presence points overlaid onto our study region.
+:::
+
+## 2. Environmental data
+
+- Digital Elevation Data ([GTOPO30](https://doi.org/10.5066/F7DF6PQS), [SRTM](https://srtm.csi.cgiar.org/), [ASTER](https://doi.org/10.5067/ASTER/ASTGTM.003))
+- Bioclimate Data ([CHELSA](https://www.doi.org/10.16904/envidat.332), [WorldClim](https://www.worldclim.org/))
+- Land Cover/Land-Use Data ([ESA WorldCover](https://doi.org/10.5281/zenodo.7254221))
+- Political units data ([GADM](https://gadm.org/), [Natural Earth](https://www.naturalearthdata.com/))
+- Accuracy vs. Mechanistic Explanation
+- Correlation and Variance Inflation
+
+
+## 2. Environmental data
+
+:::: {.columns}
+
+::: {.column width="50%"}
+**Temperature**  
+
+- Mean annual temperature (bio1)  
+- Temperature seasonality (bio4)  
+- Max temp of warmest month (bio5)  
+- Min temp of coldest month (bio6)  
+:::
+
+::: {.column width="50%"}
+**Precipitation**  
+
+- Total annual precipitation (bio12)  
+- Precipitation of wettest month (bio13)  
+- Precipitation of driest month (bio14)  
+- Precipitation seasonality (bio15)  
+:::
+
+::::
+
+## 2. Environmental data
+
+```{r fig.width=10, fig.height=5}
+# Load current bioclimatic variables (1981-2010)
+bio_current <- rast("data/bio_current.tif")
+# Load future projections (GFDL-ESM4, ssp585, 2071-2100)
+bio_future <- rast("data/bio_future.tif")
+plot(bio_current, nc = 4, nr = 2)
+```
+
+:::{.notes}
+In R, the terra package is our gold standard for rasters. We use the rast() function to read in multi-band GeoTIFF files. Notice that we are loading two separate spatRasters: bio_current representing baseline historical conditions (1981–2010), and bio_future representing a future climate scenario—specifically the GFDL-ESM4 model under a high-emission SSP585 pathway for the years 2071–2100. Plotting bio_current gives us a clear look at our environmental matrix and their spatial variation.
+:::
+
+## 3. Data formatting
+
+```{r output=FALSE}
+sp_format <- BIOMOD_FormatingData(
+  resp.name = "my.sp", 
+  resp.var = sp_data[, "my.sp"],
+  resp.xy = sp_data[, c("lon", "lat")], 
+  expl.var = bio_current, 
+  dir.name = ".",
+  data.type = "binary",
+  ## Pseudo-Absence
+  PA.strategy = "random", 
+  PA.nb.absences = 500, 
+  PA.nb.rep = 3, 
+  filter.raster = TRUE, 
+  seed.val = 202605
+)
+```
+
+:::{.notes}
+Step 3 is data preparation. biomod2 requires a highly specific unified data object. We initialize this using BIOMOD_FormatingData(). We define our response variable name, presence coordinates, and current environmental layers. Ideally, we should have systematically sampled presence-absence data. However, because we only have presence records, we must generate pseudo-absences. Here, we define a 'random' strategy to request 500 pseudo-absence points across 3 independent replicate runs, setting a seed value ensures reproducibility.
+:::
+
+## 3. Pseudo-Absence data
+
+```{r fig.width=8, fig.height=6}
+#| output-location: column
+
+bind_cols(
+  sp_format@coord,
+  sp_format@PA.table
+) |>
+  pivot_longer(
+    cols = starts_with("PA")
+  ) |>
+  filter(value == TRUE) |>
+  ggplot(aes(x, y)) +
+  geom_point(alpha = 0.5) +
+  facet_wrap(~name) +
+  theme_void(base_size = 16)
+```
+
+
+## 4. Modelling approaches
+
+- Envelopes (SRE or BIOCLIM)
+- Regression-Based Approaches (GLM, GAM, MARS)
+- Classification Approaches (CTA, LDA)
+- Machine-Learning Systems (ANN, DNN)
+- Boosting and Bagging Approaches (GBM, RF)
+- Maximum Entropy (MaxEnt or MAXNET)
+
+## 4. Model calibration
+
+```{r output=FALSE}
+sp_model <- BIOMOD_Modeling(
+  bm.format = sp_format, 
+  modeling.id = "all",
+  models = c("MAXNET"), ## algorithms
+  CV.strategy = "random", 
+  CV.nb.rep = 3,
+  CV.perc = 0.7, 
+  CV.do.full.models = FALSE,
+  metric.eval = c("AUCroc"),
+  var.import = 3, 
+  seed.val = 202605, 
+  do.progress = FALSE
+)
+```
+
+
+## 4. Save model output
+
+```{r eval=FALSE}
+## save single model evaluation scores
+get_evaluations(sp_model) |>
+  write.csv(file = paste0("output/eval_scores.csv"),
+            row.names = FALSE)
+
+## save single model variable importance
+get_variables_importance(sp_model) |>
+  write.csv(file = paste0("output/var_imp.csv"),
+            row.names = FALSE)
+
+## save single model response curves
+bm_PlotResponseCurves(bm.out = sp_model, 
+                      models.chosen = "all",
+                      do.plot = FALSE,
+                      do.progress = FALSE)$tab |>
+  write.csv(file = paste0("output/resp_curve.csv"),
+            row.names = FALSE)
+```
+
+:::{.notes}
+Once the computation finishes, we want to write our structural results straight to disk for reporting. We extract our performance metrics using get_evaluations() and save them as a CSV. We extract our variable relative importance rankings with get_variables_importance(), and finally, extract our species response curves using bm_PlotResponseCurves() to keep a permanent tabular log of our model's behaviors.
+:::
+
+## 5. Model evaluation
+
+![](img/eval-strategies.png)
+
+
+## 5. Model evaluation
+
+![](img/confusion-matrix)
+
+
+## 5. Model evaluation 
+
+![](img/AUCroc.png)
+
+
+## 5. Model evaluation
+
+![](img/repeated-split-sample.png)
+
+
+## 5. Model evaluation
+
+```{r output=FALSE}
+read.csv("output/eval_scores.csv") |>
+  select(PA, calibration, validation) |>
+  pivot_longer(cols = c(calibration, validation)) |>
+  ggplot(aes(x = name, y = value, fill = name)) +
+  geom_hline(yintercept = 0.7, linetype = 2) +
+  geom_boxplot(show.legend = FALSE) +
+  labs(x = "", y = "AUCroc") +
+  theme_bw(base_size = 16)
+```
+
+:::{.notes}
+Let's plot our actual validation results in R. We read our evaluation CSV, select our calibration and validation columns, and map them using a geom_boxplot(). We also add a horizontal dashed line at an AUC threshold of 0.7. This allows us to visually inspect if our out-of-sample testing validation steps reliably meet our quality standards
+:::
+
+## 5. Model evaluation
+
+```{r echo=FALSE}
+#| out-width: "100%"
+
+read.csv("output/eval_scores.csv") |>
+  select(PA, calibration, validation) |>
+  pivot_longer(cols = c(calibration, validation)) |>
+  ggplot(aes(x = name, y = value, fill = name)) +
+  geom_hline(yintercept = 0.7, linetype = 2) +
+  geom_boxplot(show.legend = FALSE) +
+  labs(x = "", y = "AUCroc") +
+  theme_bw(base_size = 16)
+```
+
+
+## 5. Variable importance
+
+![](img/variable-importance.png)
+
+
+## 5. Variable importance
+
+```{r output=FALSE}
+
+read.csv("output/var_imp.csv") |>
+  ggplot(aes(x = reorder(expl.var, -var.imp), 
+             y = var.imp)) +
+  geom_boxplot(fill = "lightgrey") +
+  theme_classic(base_size = 14) +
+  theme(axis.title = element_blank())
+```
+
+
+## 5. Variable importance
+
+```{r echo=FALSE}
+#| out-width: "100%"
+
+read.csv("output/var_imp.csv") |>
+  ggplot(aes(x = reorder(expl.var, -var.imp), 
+             y = var.imp)) +
+  geom_boxplot(fill = "lightgrey") +
+  theme_classic(base_size = 14) +
+  theme(axis.title = element_blank())
+```
+
+
+## 5. Response curves
+
+```{r output=FALSE}
+
+read.csv("output/resp_curve.csv") |>
+  ## reorder
+  mutate(expl.name = factor(
+    expl.name, paste0("bio", c(1, 4:6, 12:15))
+  )) |>
+  ggplot(aes(x = expl.val, y = pred.val)) +
+  geom_line(aes(group = pred.name), color = "grey") +
+  geom_smooth(method = "gam") +
+  facet_wrap(~expl.name, scales = "free_x", ncol = 4) +
+  theme_bw(base_size = 14)
+```
+
+
+## 5. Response curves
+
+```{r echo=FALSE}
+#| out-width: "100%"
+
+read.csv("output/resp_curve.csv") |>
+  ## reorder
+  mutate(expl.name = factor(
+    expl.name, paste0("bio", c(1, 4:6, 12:15))
+  )) |>
+  ggplot(aes(x = expl.val, y = pred.val)) +
+  geom_line(aes(group = pred.name), color = "grey") +
+  geom_smooth(method = "gam") +
+  facet_wrap(~expl.name, scales = "free_x", ncol = 4) +
+  theme_bw(base_size = 14)
+```
+
+
+## 6. Model projections: Current
+
+```{r output=FALSE}
+sp_proj_current <- BIOMOD_Projection(
+  bm.mod = sp_model,
+  proj.name = "current",
+  new.env = bio_current,
+  models.chosen = "all"
+)
+```
+
+
+## 6. Model projections: Current
+
+```{r fig.width=6, fig.height=7}
+#| output-location: column
+
+paste0("my.sp/proj_current/", 
+       "proj_current_my.sp.tif") |>
+  rast() |>
+  as.data.frame(xy = TRUE) |>
+  pivot_longer(cols = -c(x, y)) |>
+  mutate(name = gsub(
+    "my.sp_|_MAXNET", "", name
+  )) |>
+  ggplot() +
+  geom_raster(aes(x, y, 
+                  fill = value)) +
+  geom_sf(data = sikkim, 
+          fill = NA, 
+          color = "white") +
+  scale_fill_viridis_c() +
+  facet_wrap(~name) +
+  theme_void(base_size = 14)
+
+```
+
+
+## 6. Model projections: Future
+
+```{r output=FALSE}
+sp_proj_future <- BIOMOD_Projection(
+  bm.mod = sp_model,
+  proj.name = "future",
+  new.env = bio_future,
+  models.chosen = "all"
+)
+```
+
+
+## 6. Model projections: Future
+
+```{r fig.width=6, fig.height=7}
+#| output-location: column
+
+paste0("my.sp/proj_future/",
+       "proj_future_my.sp.tif") |>
+  rast() |>
+  as.data.frame(xy = TRUE) |>
+  pivot_longer(cols = -c(x, y)) |>
+  mutate(name = gsub(
+    "my.sp_|_MAXNET", "", name
+  )) |>
+  ggplot() +
+  geom_raster(aes(x, y, 
+                  fill = value)) +
+  geom_sf(data = sikkim, fill = NA, 
+          color = "white") +
+  scale_fill_viridis_c() +
+  facet_wrap(~name) +
+  theme_void(base_size = 14)
+```
+
+
+## 7. Ensemble model
+
+```{r output=FALSE}
+sp_model_ens <- BIOMOD_EnsembleModeling(
+  bm.mod = sp_model, 
+  models.chosen = "all",
+  em.by = "all", 
+  em.algo = c("EMwmean"),
+  metric.select = c("AUCroc"),
+  metric.select.thresh = c(0.7),
+  metric.eval = c("AUCroc"),
+  var.import = 1, 
+  seed.val = 2026,
+  do.progress = FALSE
+)
+```
+
+
+## 8. Ensemble projections: Current
+
+```{r output=FALSE}
+sp_ens_proj_current <- BIOMOD_EnsembleForecasting(
+  bm.em = sp_model_ens, 
+  proj.name = "current",
+  new.env = bio_current, 
+  models.chosen = "all", 
+  metric.binary = "all", 
+  metric.filter = "all"
+)
+```
+
+
+## 8. Ensemble projections: Current
+
+```{r fig.width=6, fig.height=7}
+#| output-location: column
+
+paste0(
+  "my.sp/proj_current/",
+  "proj_current_my.sp_ensemble.tif"
+) |> 
+  rast() |>
+  as.data.frame(xy = TRUE) |>
+  rename("z" = 3) |>
+  ggplot() +
+  geom_raster(aes(x, y, fill = z)) +
+  geom_sf(data = sikkim, fill = NA, 
+          color = "white") +
+  scale_fill_viridis_c() +
+  theme_void(base_size = 14)
+```
+
+
+## 8. Ensemble projections: Future
+
+```{r output=FALSE}
+sp_ens_proj_future <- BIOMOD_EnsembleForecasting(
+  bm.em = sp_model_ens, 
+  proj.name = "future",
+  new.env = bio_future, 
+  models.chosen = "all", 
+  metric.binary = "all", 
+  metric.filter = "all"
+)
+```
+
+
+## 8. Ensemble projections: Future
+
+```{r fig.width=6, fig.height=7}
+#| output-location: column
+
+paste0(
+  "my.sp/proj_future/",
+  "proj_future_my.sp_ensemble.tif"
+) |>
+  rast() |>
+  as.data.frame(xy = TRUE) |>
+  rename("z" = 3) |>
+  ggplot() +
+  geom_raster(aes(x, y, fill = z)) +
+  geom_sf(data = sikkim, fill = NA, 
+          color = "white") +
+  scale_fill_viridis_c() +
+  theme_void(base_size = 14)
+```
+
+
+## 9. Range change: Computation
+
+```{r output=FALSE}
+# Compute differences
+sp_range_size <- BIOMOD_RangeSize(
+  proj.current = sp_ens_proj_current, 
+  proj.future = sp_ens_proj_future,
+  metric.binary = "AUCroc"
+)
+
+## save range change
+writeRaster(sp_range_size@Diff.By.Pixel,
+            "output/sp_range_change.tif",
+            overwrite = TRUE)
+
+## save range change statistics
+write.csv(sp_range_size@Compt.By.Models,
+          "output/sp_range_change.csv",
+          row.names = FALSE)
+
+```
+
+
+## 9. Range change: Spatial map
+
+```{r fig.width=6, fig.height=7}
+#| output-location: column
+
+rast("output/sp_range_change.tif") |> 
+  as.data.frame(xy = TRUE) |>
+  rename("z" = 3) |>
+  mutate(z = case_when(
+    z == -2 ~"Lost", 
+    z == -1 ~"Suitable",
+    z ==  0 ~"Unsuitable",
+    z ==  1 ~"Gain"
+  )) |>
+  ggplot() +
+  geom_raster(aes(x, y, fill = z)) +
+  geom_sf(data = sikkim, fill = NA, 
+          color = "black") +
+  scale_fill_manual(
+    name = "Change",
+    values = c("#018571", "#a6611a", 
+               "#80cdc1", "#f5f5f5")
+  ) +
+  theme_void(base_size = 14)
+
+```
+
+
+## 9. Range change: Absolute pixels
+
+```{r output=FALSE}
+read.csv("output/sp_range_change.csv") |>
+  select(Loss, Stable_Abs, Stable_Pres, Gain) |>
+  rename("Unsuitable" = Stable_Abs,
+         "Suitable" = Stable_Pres) |>
+  pivot_longer(cols = everything()) |>
+  ggplot(aes(x = value, y = name)) +
+  geom_bar(aes(fill = name), stat = "identity",
+           width = 0.7, show.legend = FALSE) +
+  scale_fill_manual(
+    values = c("#018571", "#a6611a", "#80cdc1", "grey")
+  ) +
+  labs(x = "Pixels", y = "") +
+  theme_minimal(base_size = 14)
+```
+
+
+## 9. Range change: Absolute pixels
+
+```{r echo=FALSE}
+#| out-width: "100%"
+read.csv("output/sp_range_change.csv") |>
+  select(Loss, Stable_Abs, Stable_Pres, Gain) |>
+  rename("Unsuitable" = Stable_Abs,
+         "Suitable" = Stable_Pres) |>
+  pivot_longer(cols = everything()) |>
+  ggplot(aes(x = value, y = name)) +
+  geom_bar(aes(fill = name), stat = "identity",
+           width = 0.7, show.legend = FALSE) +
+  scale_fill_manual(
+    values = c("#018571", "#a6611a", "#80cdc1", "grey")
+  ) +
+  labs(x = "Pixels", y = "") +
+  theme_minimal(base_size = 14)
+```
+
+
+## 9. Range change: Percent pixels
+
+```{r output=FALSE}
+
+read.csv("output/sp_range_change.csv") |>
+  select(PercLoss, PercGain, SpeciesRangeChange) |>
+  pivot_longer(cols = everything()) |>
+  ggplot(aes(x = value, y = name)) +
+  geom_bar(aes(fill = name), stat = "identity",
+           width = 0.7, show.legend = FALSE) +
+  scale_fill_manual(
+    values = c("#018571", "#a6611a", "#80cdc1")
+  ) +
+  labs(x = "Pixels (%)", y = "") +
+  theme_minimal(base_size = 14)
+```
+
+
+## 9. Range change: Percent pixels
+
+```{r echo=FALSE}
+#| out-width: "100%"
+
+read.csv("output/sp_range_change.csv") |>
+  select(PercLoss, PercGain, SpeciesRangeChange) |>
+  pivot_longer(cols = everything()) |>
+  ggplot(aes(x = value, y = name)) +
+  geom_bar(aes(fill = name), stat = "identity",
+           width = 0.7, show.legend = FALSE) +
+  scale_fill_manual(
+    values = c("#018571", "#a6611a", "#80cdc1")
+  ) +
+  labs(x = "Pixels (%)", y = "") +
+  theme_minimal(base_size = 14)
+```
+
+
+## Thanks! {.center}
+
+![](img/Abies-densa_Morten-Ross_iNaturalist.jpg){.nostretch fig-align="center" height="500px"}
+
